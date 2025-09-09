@@ -32,7 +32,7 @@ class Cube:
         return c
 
     def draw(self):
-        sz=self.size
+        sz = self.size
         rl.draw_cube(self.position, sz, sz, sz, self.color)
         rl.draw_cube_wires(self.position, sz, sz, sz, rl.GRAY)
 
@@ -66,13 +66,13 @@ class KMFlags:
 
     def flags(self) -> int:
         return self.mlb * (1 << 0) + self.mmb * (1 << 1) + self.mrb * (1 << 2) + self.ls * (1 << 3) + self.lc * (
-                    1 << 4) + self.la * (1 << 5) + self.rs * (1 << 6) + self.rc * (1 << 7) + self.ra * 1 << 8
+                1 << 4) + self.la * (1 << 5) + self.rs * (1 << 6) + self.rc * (1 << 7) + self.ra * 1 << 8
 
     def status(self) -> str:
         return f"""M:{flag(self.mlb)}{flag(self.mmb)}{flag(self.mrb)},KB:{flag(self.ls)}{flag(self.lc)}{flag(self.la)}|{flag(self.ra)}{flag(self.rc)}{flag(self.rs)}F:0x{hex(self.flags())}|{self.flags()}"""
 
 
-def snap_to_grid(x: float, size: float=1) -> float:
+def snap_to_grid(x: float, size: float = 1) -> float:
     if x < 0:
         return round(x / size) * size
     else:
@@ -80,13 +80,13 @@ def snap_to_grid(x: float, size: float=1) -> float:
 
 
 # Snap helper
-def snap_to_grid_3d(x: float, y: float, z: float, size: float=1) -> tuple[float,float,float]:
+def snap_to_grid_3d(x: float, y: float, z: float, size: float = 1) -> tuple[float, float, float]:
     return (snap_to_grid(x, size),
             snap_to_grid(y, size),
             snap_to_grid(z, size))
 
 
-def get_mouse_ray(mouse_pos: rl.Vector2, camera:rl.Camera3D) -> rl.Ray:
+def get_mouse_ray(mouse_pos: rl.Vector2, camera: rl.Camera3D) -> rl.Ray:
     # Normalized device coords
     x = (2.0 * mouse_pos.x) / rl.get_screen_width() - 1.0
     y = 1.0 - (2.0 * mouse_pos.y) / rl.get_screen_height()
@@ -115,7 +115,7 @@ def get_mouse_ray(mouse_pos: rl.Vector2, camera:rl.Camera3D) -> rl.Ray:
     return rl.Ray(camera.position, direction)
 
 
-def ray_intersect_ground(ray:rl.Ray, ground_y:float=0.0) -> rl.Vector3:
+def ray_intersect_ground(ray: rl.Ray, ground_y: float = 0.0) -> rl.Vector3:
     # Plane: y = ground_y
     if ray.direction.y == 0:
         return None  # parallel
@@ -130,7 +130,7 @@ def ray_intersect_ground(ray:rl.Ray, ground_y:float=0.0) -> rl.Vector3:
     return hit_point
 
 
-def update_camera_from_angles(camera: rl.Camera3D, yaw:float, pitch:float, radius:float, target:rl.Vector3):
+def update_camera_from_angles(camera: rl.Camera3D, yaw: float, pitch: float, radius: float, target: rl.Vector3):
     # Clamp pitch to avoid flip
     pitch = max(-89.9, min(89.9, pitch))
     # Convert spherical to cartesian
@@ -140,6 +140,8 @@ def update_camera_from_angles(camera: rl.Camera3D, yaw:float, pitch:float, radiu
     camera.position = rl.Vector3(x, y, z)
     camera.target = target
     return pitch
+
+
 def screen_to_world(mouse, camera, depth_y=0.0):
     # Cast ray from mouse into world
     ray = get_mouse_ray(mouse, camera)
@@ -147,11 +149,11 @@ def screen_to_world(mouse, camera, depth_y=0.0):
     return ray_intersect_ground(ray, ground_y=depth_y)
 
 
-
 class Scene:
-    camera:rl.Camera3D
-    light:rl.Camera3D
+    camera: rl.Camera3D
+    light: rl.Camera3D
     cubes: list[Cube] = []
+
     def __init__(self):
         target = rl.Vector3(0, 0, 0)
         self.camera = rl.Camera3D(
@@ -168,10 +170,11 @@ class Scene:
             45.0,
             rl.CAMERA_PERSPECTIVE
         )
-    def get_collision(self,ray: rl.Ray) -> rl.RayCollision:
+
+    def get_collision(self, ray: rl.Ray) -> rl.RayCollision:
         for cube in self.cubes:
-            box =cube.get_bounding_box()
-            col:rl.RayCollision = rl.get_ray_collision_box(ray, box)
+            box = cube.get_bounding_box()
+            col: rl.RayCollision = rl.get_ray_collision_box(ray, box)
             if col.hit:
                 model_position = rl.Vector3(
                     cube.position.x + round(col.normal.x) * cube.size,
@@ -190,6 +193,7 @@ class Scene:
             rl.Vector3(),
             rl.Vector3(),
         )
+
     def zoom(self, wheel):
         if wheel != 0:
             # Direction from target to camera
@@ -201,7 +205,8 @@ class Scene:
             dist2 = rl.vector3_length(offset)
             if dist2 < 1.0:  # clamp
                 self.camera.position = rl.vector3_add(self.camera.target, rl.vector3_scale(wheel_direction, 1.0))
-    def pan(self,last_mouse,mouse):
+
+    def pan(self, last_mouse, mouse):
         prev_world = screen_to_world(last_mouse, self.camera, depth_y=0.0)
         curr_world = screen_to_world(mouse, self.camera, depth_y=0.0)
 
@@ -237,7 +242,7 @@ def main():
 
     while not rl.window_should_close():
         # Camera control
-        mouse:rl.Vector2 = rl.get_mouse_position()
+        mouse: rl.Vector2 = rl.get_mouse_position()
         km_flags.update()
 
         # Camera orbit (mouse wheel)
@@ -252,35 +257,39 @@ def main():
 
         # Panning (Shift + RMB drag)
         if km_flags.flags() == 0xC00:
-            scene.pan(last_mouse,mouse)
+            scene.pan(last_mouse, mouse)
 
         last_mouse = mouse
-        offset = rl.vector3_subtract(scene.camera.position, scene.camera.target)
-        radius = rl.vector3_length(offset)
-        pitch = update_camera_from_angles(scene.camera, yaw, pitch, radius, scene.camera.target)
+        pitch = update_camera_from_angles(
+            scene.camera,
+            yaw,
+            pitch,
+            rl.vector3_length(rl.vector3_subtract(scene.camera.position, scene.camera.target)),
+            scene.camera.target
+        )
 
         # model mouse cursor positioning
 
         ray = get_mouse_ray(mouse, scene.camera)
-        model_collison=scene.get_collision(ray)
+        model_collision = scene.get_collision(ray)
 
-        if not model_collison.hit:
+        if not model_collision.hit:
             model_position = ray_intersect_ground(ray, ground_y=0.0)
             if model_position:
                 model_normal = rl.Vector3(0, 1, 0)
-                model_collison = rl.RayCollision(
+                model_collision = rl.RayCollision(
                     True,
-                    rl.vector3_distance(model_position,scene.camera.position),
+                    rl.vector3_distance(model_position, scene.camera.position),
                     model_position,
                     model_normal,
                 )
             else:
-                model_collison = rl.RayCollision(False,0,rl.Vector3(),rl.Vector3())
+                model_collision = rl.RayCollision(False, 0, rl.Vector3(), rl.Vector3())
 
         # Block placement
-        if km_flags.flags() == 0x100 and model_collison.hit:
-            p=model_collison.point
-            x, y, z = snap_to_grid_3d(p.x,p.y,p.z,cube_size)
+        if km_flags.flags() == 0x100 and model_collision.hit:
+            p = model_collision.point
+            x, y, z = snap_to_grid_3d(p.x, p.y, p.z, cube_size)
             scene.cubes.append(Cube(rl.Vector3(x, y, z), rl.BLUE))
 
         # Render
@@ -290,16 +299,17 @@ def main():
 
         rl.draw_grid(20, 1.0)
         scene.render()
-        if model_collison.hit:
-            n=model_collison.normal
-            p=model_collison.point
+        if model_collision.hit:
+            n = model_collision.normal
+            p = model_collision.point
             i_end = rl.vector3_add(p, n)
             i_color = rl.RED if n.x == 1 else rl.GREEN if n.y == 1 else rl.BLUE if z == 1 else rl.MAGENTA
             rl.draw_line_3d(p, i_end, i_color)
 
         rl.end_mode_3d()
-        rl.draw_text_ex(font,"Drag left mouse to rotate camera, right-click to place cubes", rl.Vector2(10, 10), 20,1, rl.DARKGRAY)
-        rl.draw_text_ex(font,km_flags.status(), rl.Vector2(10, 580), 20,1, rl.DARKGRAY)
+        rl.draw_text_ex(font, "Drag left mouse to rotate camera, right-click to place cubes", rl.Vector2(10, 10), 20, 1,
+                        rl.DARKGRAY)
+        rl.draw_text_ex(font, km_flags.status(), rl.Vector2(10, 580), 20, 1, rl.DARKGRAY)
         rl.end_drawing()
 
     rl.close_window()

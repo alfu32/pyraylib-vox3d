@@ -146,6 +146,75 @@ def screen_to_world(mouse, camera, depth_y=0.0):
     # Intersect with ground plane (y = depth_y)
     return ray_intersect_ground(ray, ground_y=depth_y)
 
+
+
+class Scene:
+    camera:rl.Camera3D
+    light:rl.Camera3D
+    cubes: list[Cube] = []
+    def __init__(self):
+        target = rl.Vector3(0, 0, 0)
+        self.camera = rl.Camera3D(
+            rl.Vector3(7.0, 7.0, 7.0),
+            target,
+            rl.Vector3(0.0, 1.0, 0.0),
+            45.0,
+            rl.CAMERA_PERSPECTIVE
+        )
+        self.light = rl.Camera3D(
+            rl.Vector3(6.0, 6.0, 6.0),
+            target,
+            rl.Vector3(0.0, 1.0, 0.0),
+            45.0,
+            rl.CAMERA_PERSPECTIVE
+        )
+    def get_collision(self,ray: rl.Ray) -> rl.RayCollision:
+        for cube in self.cubes:
+            box =cube.get_bounding_box()
+            col:rl.RayCollision = rl.get_ray_collision_box(ray, box)
+            if col.hit:
+                model_position = rl.Vector3(
+                    cube.position.x + round(col.normal.x) * cube.size,
+                    cube.position.y + round(col.normal.y) * cube.size,
+                    cube.position.z + round(col.normal.z) * cube.size,
+                )
+                return rl.RayCollision(
+                    True,
+                    col.distance,
+                    model_position,
+                    col.normal
+                )
+        return rl.RayCollision(
+            False,
+            0,
+            rl.Vector3(),
+            rl.Vector3(),
+        )
+    def zoom(self, wheel):
+        if wheel != 0:
+            # Direction from target to camera
+            wheel_direction = rl.vector3_normalize(rl.vector3_subtract(self.camera.position, self.camera.target))
+            # Slide position along that vector
+            self.camera.position = rl.vector3_add(self.camera.position, rl.vector3_scale(wheel_direction, -wheel))
+            # Prevent crossing target (keep a min distance)
+            offset = rl.vector3_subtract(self.camera.position, self.camera.target)
+            dist2 = rl.vector3_length(offset)
+            if dist2 < 1.0:  # clamp
+                self.camera.position = rl.vector3_add(self.camera.target, rl.vector3_scale(wheel_direction, 1.0))
+    def pan(self,last_mouse,mouse):
+        prev_world = screen_to_world(last_mouse, self.camera, depth_y=0.0)
+        curr_world = screen_to_world(mouse, self.camera, depth_y=0.0)
+
+        if prev_world and curr_world:
+            move = rl.vector3_subtract(prev_world, curr_world)
+            self.camera.position = rl.vector3_add(self.camera.position, move)
+            self.camera.target = rl.vector3_add(self.camera.target, move)
+
+    def render(self):
+        for cube in self.cubes:
+            cube.draw()
+
+
 def main():
     cube_size = 1.0
     cubes: list[Cube] = []
@@ -153,20 +222,15 @@ def main():
     yaw = 45.0  # left/right rotation
     pitch = 30.0  # up/down rotation
     radius = 10.0
-    target = rl.Vector3(0, 0, 0)
 
     # Enable window resizing before opening window
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_RESIZABLE)
     rl.init_window(800, 600, "Minecraft-like Block Placement")
     rl.set_target_fps(60)
+    font = rl.load_font("font/JetBrainsMono-2.304/fonts/ttf/JetBrainsMono-Medium.ttf")
+    rl.gui_set_font(font)
 
-    camera = rl.Camera3D(
-        rl.Vector3(6.0, 6.0, 6.0),
-        target,
-        rl.Vector3(0.0, 1.0, 0.0),
-        45.0,
-        rl.CAMERA_PERSPECTIVE
-    )
+    scene = Scene()
 
     last_mouse = rl.get_mouse_position()
     km_flags = KMFlags()
@@ -184,89 +248,58 @@ def main():
             pitch += dy * 0.5
 
         # Camera zoom (mouse wheel)
-        wheel:float = rl.get_mouse_wheel_move()
-        if wheel != 0:
-            # Direction from target to camera
-            wheel_direction = rl.vector3_normalize(rl.vector3_subtract(camera.position, target))
-            # Slide position along that vector
-            camera.position = rl.vector3_add(camera.position, rl.vector3_scale(wheel_direction, -wheel))
-            # Prevent crossing target (keep a min distance)
-            offset = rl.vector3_subtract(camera.position, target)
-            dist2 = rl.vector3_length(offset)
-            if dist2 < 1.0:  # clamp
-                camera.position = rl.vector3_add(target, rl.vector3_scale(wheel_direction, 1.0))
+        scene.zoom(rl.get_mouse_wheel_move())
 
         # Panning (Shift + RMB drag)
         if km_flags.flags() == 0xC00:
-            dx = mouse.x - last_mouse.x
-            dy = mouse.y - last_mouse.y
-
-            # Camera basis
-            forward = rl.vector3_normalize(rl.vector3_subtract(camera.target, camera.position))
-            right = rl.vector3_normalize(rl.vector3_cross_product(forward, camera.up))
-            up = rl.vector3_cross_product(right, forward)
-
-            pan_speed = 0.002 * radius
-            move = rl.vector3_add(
-                rl.vector3_scale(right, -dx * pan_speed),
-                rl.vector3_scale(up, dy * pan_speed)
-            )
-
-            camera.position = rl.vector3_add(camera.position, move)
-            target = rl.vector3_add(target, move)  # shift target too
+            scene.pan(last_mouse,mouse)
 
         last_mouse = mouse
-        offset = rl.vector3_subtract(camera.position, target)
+        offset = rl.vector3_subtract(scene.camera.position, scene.camera.target)
         radius = rl.vector3_length(offset)
-        pitch = update_camera_from_angles(camera, yaw, pitch, radius, target)
+        pitch = update_camera_from_angles(scene.camera, yaw, pitch, radius, scene.camera.target)
 
         # model mouse cursor positioning
 
-        ray = get_mouse_ray(mouse, camera)
-        model_position = None
-        model_normal = None
-        for cube in cubes:
-            box =cube.get_bounding_box()
-            col = rl.get_ray_collision_box(ray, box)
-            if col.hit:
-                model_position = rl.Vector3(
-                    cube.position.x + round(col.normal.x) * cube.size,
-                    cube.position.y + round(col.normal.y) * cube.size,
-                    cube.position.z + round(col.normal.z) * cube.size,
-                )
-                model_normal = col.normal
-                break
+        ray = get_mouse_ray(mouse, scene.camera)
+        model_collison=scene.get_collision(ray)
 
-        if model_position is None:
+        if not model_collison.hit:
             model_position = ray_intersect_ground(ray, ground_y=0.0)
-            model_normal = rl.Vector3(0, 1, 0)
+            if model_position:
+                model_normal = rl.Vector3(0, 1, 0)
+                model_collison = rl.RayCollision(
+                    True,
+                    rl.vector3_distance(model_position,scene.camera.position),
+                    model_position,
+                    model_normal,
+                )
+            else:
+                model_collison = rl.RayCollision(False,0,rl.Vector3(),rl.Vector3())
 
         # Block placement
-        if km_flags.flags() == 0x100 and model_position is not None:
-            x, y, z = snap_to_grid_3d(
-                model_position.x,
-                model_position.y,
-                model_position.z,
-                cube_size
-            )
-            cubes.append(Cube(rl.Vector3(x, y, z), rl.BLUE))
+        if km_flags.flags() == 0x100 and model_collison.hit:
+            p=model_collison.point
+            x, y, z = snap_to_grid_3d(p.x,p.y,p.z,cube_size)
+            scene.cubes.append(Cube(rl.Vector3(x, y, z), rl.BLUE))
 
         # Render
         rl.begin_drawing()
         rl.clear_background(rl.RAYWHITE)
-        rl.begin_mode_3d(camera)
+        rl.begin_mode_3d(scene.camera)
 
         rl.draw_grid(20, 1.0)
-        for cube in cubes:
-            cube.draw()
-        if model_position is not None and model_normal is not None:
-            indicator_end_pos = rl.vector3_add(model_position, model_normal)
-            indicator_color = rl.RED if model_normal.x == 1 else rl.GREEN if model_normal.y == 1 else rl.BLUE if model_normal.z == 1 else rl.MAGENTA
-            rl.draw_line_3d(model_position, indicator_end_pos, indicator_color)
+        scene.render()
+        if model_collison.hit:
+            n=model_collison.normal
+            p=model_collison.point
+            i_end = rl.vector3_add(p, n)
+            i_color = rl.RED if n.x == 1 else rl.GREEN if n.y == 1 else rl.BLUE if z == 1 else rl.MAGENTA
+            rl.draw_line_3d(p, i_end, i_color)
 
         rl.end_mode_3d()
-        rl.draw_text("Drag left mouse to rotate camera, right-click to place cubes", 10, 10, 20, rl.DARKGRAY)
-        rl.draw_text(km_flags.status(), 10, 580, 20, rl.DARKGRAY)
+        rl.draw_text_ex(font,"Drag left mouse to rotate camera, right-click to place cubes", rl.Vector2(10, 10), 20,1, rl.DARKGRAY)
+        rl.draw_text_ex(font,km_flags.status(), rl.Vector2(10, 580), 20,1, rl.DARKGRAY)
         rl.end_drawing()
 
     rl.close_window()

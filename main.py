@@ -31,6 +31,11 @@ class Cube:
         c.size = self.size
         return c
 
+    def draw(self):
+        sz=self.size
+        rl.draw_cube(self.position, sz, sz, sz, self.color)
+        rl.draw_cube_wires(self.position, sz, sz, sz, rl.GRAY)
+
 
 def flag(v: bool) -> str:
     return '#' if v else '.'
@@ -77,7 +82,7 @@ def snap_to_grid(x: float, size: float=1) -> float:
 # Snap helper
 def snap_to_grid_3d(x: float, y: float, z: float, size: float=1) -> tuple[float,float,float]:
     return (snap_to_grid(x, size),
-            snap_to_grid(z, size),
+            snap_to_grid(y, size),
             snap_to_grid(z, size))
 
 
@@ -135,7 +140,11 @@ def update_camera_from_angles(camera: rl.Camera3D, yaw:float, pitch:float, radiu
     camera.position = rl.Vector3(x, y, z)
     camera.target = target
     return pitch
-
+def screen_to_world(mouse, camera, depth_y=0.0):
+    # Cast ray from mouse into world
+    ray = rl.get_mouse_ray(mouse, camera)
+    # Intersect with ground plane (y = depth_y)
+    return ray_intersect_ground(ray, ground_y=depth_y)
 
 def main():
     cube_size = 1.0
@@ -166,13 +175,13 @@ def main():
         # Camera control
         mouse:rl.Vector2 = rl.get_mouse_position()
         km_flags.update()
+
         # Camera orbit (mouse wheel)
         if km_flags.flags() == 0x400:
             dx = mouse.x - last_mouse.x
             dy = mouse.y - last_mouse.y
             yaw += dx * 0.5
             pitch += dy * 0.5
-        last_mouse = mouse
 
         # Camera zoom (mouse wheel)
         wheel:float = rl.get_mouse_wheel_move()
@@ -197,7 +206,7 @@ def main():
             right = rl.vector3_normalize(rl.vector3_cross_product(forward, camera.up))
             up = rl.vector3_cross_product(right, forward)
 
-            pan_speed = 0.02 * radius
+            pan_speed = 0.002 * radius
             move = rl.vector3_add(
                 rl.vector3_scale(right, -dx * pan_speed),
                 rl.vector3_scale(up, dy * pan_speed)
@@ -206,6 +215,7 @@ def main():
             camera.position = rl.vector3_add(camera.position, move)
             target = rl.vector3_add(target, move)  # shift target too
 
+        last_mouse = mouse
         offset = rl.vector3_subtract(camera.position, target)
         radius = rl.vector3_length(offset)
         pitch = update_camera_from_angles(camera, yaw, pitch, radius, target)
@@ -248,8 +258,7 @@ def main():
 
         rl.draw_grid(20, 1.0)
         for cube in cubes:
-            rl.draw_cube(cube.position, cube_size, cube_size, cube_size, cube.color)
-            rl.draw_cube_wires(cube.position, cube_size, cube_size, cube_size, rl.BLACK)
+            cube.draw()
         if model_position is not None and model_normal is not None:
             indicator_end_pos = rl.vector3_add(model_position, model_normal)
             indicator_color = rl.RED if model_normal.x == 1 else rl.GREEN if model_normal.y == 1 else rl.BLUE if model_normal.z == 1 else rl.MAGENTA

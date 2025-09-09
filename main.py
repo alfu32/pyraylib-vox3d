@@ -142,7 +142,7 @@ def update_camera_from_angles(camera: rl.Camera3D, yaw:float, pitch:float, radiu
     return pitch
 def screen_to_world(mouse, camera, depth_y=0.0):
     # Cast ray from mouse into world
-    ray = rl.get_mouse_ray(mouse, camera)
+    ray = get_mouse_ray(mouse, camera)
     # Intersect with ground plane (y = depth_y)
     return ray_intersect_ground(ray, ground_y=depth_y)
 

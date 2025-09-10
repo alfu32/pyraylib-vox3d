@@ -1,7 +1,46 @@
+import sys
 from optparse import Option
 
 import pyray as rl
 import math
+
+
+def draw_grid(center: rl.Vector3, normal: rl.Vector3,
+              size: rl.Vector2, divisions: rl.Vector2,
+              base_color: rl.Color):
+    # Normalize normal
+    n = rl.vector3_normalize(normal)
+
+    # Pick a helper vector not parallel to n
+    if abs(n.x) < 0.99:
+        helper = rl.Vector3(1, 0, 0)
+    else:
+        helper = rl.Vector3(0, 1, 0)
+
+    # Build tangent basis (u, v) on plane
+    u = rl.vector3_normalize(rl.vector3_cross_product(n, helper))
+    v = rl.vector3_normalize(rl.vector3_cross_product(n, u))
+
+    # Half sizes
+    half_x = size.x * 0.5
+    half_y = size.y * 0.5
+
+    step_x = size.x / divisions.x
+    step_y = size.y / divisions.y
+
+    # Lines parallel to v (sweep along u)
+    for i in range(int(divisions.x) + 1):
+        offset = -half_x + i * step_x
+        p1 = rl.vector3_add(center, rl.vector3_add(rl.vector3_scale(u, offset), rl.vector3_scale(v, -half_y)))
+        p2 = rl.vector3_add(center, rl.vector3_add(rl.vector3_scale(u, offset), rl.vector3_scale(v, half_y)))
+        rl.draw_line_3d(p1, p2, base_color)
+
+    # Lines parallel to u (sweep along v)
+    for j in range(int(divisions.y) + 1):
+        offset = -half_y + j * step_y
+        p1 = rl.vector3_add(center, rl.vector3_add(rl.vector3_scale(v, offset), rl.vector3_scale(u, -half_x)))
+        p2 = rl.vector3_add(center, rl.vector3_add(rl.vector3_scale(v, offset), rl.vector3_scale(u, half_x)))
+        rl.draw_line_3d(p1, p2, base_color)
 
 
 class Cube:
@@ -31,10 +70,15 @@ class Cube:
         c.size = self.size
         return c
 
-    def draw(self):
+    def draw_body(self, color=None):
+        cl = color if color is not None else self.color
         sz = self.size
-        rl.draw_cube(self.position, sz, sz, sz, self.color)
-        rl.draw_cube_wires(self.position, sz, sz, sz, rl.GRAY)
+        rl.draw_cube(self.position, sz, sz, sz, cl)
+
+    def draw_frame(self, color=None):
+        cl = color if color is not None else self.color
+        sz = self.size
+        rl.draw_cube_wires(self.position, sz, sz, sz, cl)
 
 
 def flag(v: bool) -> str:
@@ -149,11 +193,15 @@ def screen_to_world(mouse, camera, depth_y=0.0):
     return ray_intersect_ground(ray, ground_y=depth_y)
 
 
+def draw_ground_plane(color=rl.RAYWHITE):
+    rl.draw_plane(rl.Vector3(0, -0.5, 0), rl.Vector2(50, 50), color)
+
+
 class Scene:
     camera: rl.Camera3D
     light: rl.Camera3D
     cubes: list[Cube] = []
-    is_dirty=True
+    is_dirty = True
 
     def __init__(self):
         target = rl.Vector3(0, 0, 0)
@@ -165,15 +213,21 @@ class Scene:
             rl.CAMERA_PERSPECTIVE
         )
         self.light = rl.Camera3D(
-            rl.Vector3(6.0, 6.0, 6.0),
-            target,
+            rl.Vector3(15.0, 15.0, 15.0),
+            rl.Vector3(-20.0, -20.0, -20.0),
             rl.Vector3(0.0, 1.0, 0.0),
-            45.0,
-            rl.CAMERA_PERSPECTIVE
+            60.0,
+            rl.CAMERA_ORTHOGRAPHIC
         )
-        self.is_dirty=False
+        self.is_dirty = False
 
     def get_collision(self, ray: rl.Ray) -> rl.RayCollision:
+        collision=rl.RayCollision(
+            False,
+            sys.float_info.max,
+            rl.Vector3(),
+            rl.Vector3(),
+        )
         for cube in self.cubes:
             box = cube.get_bounding_box()
             col: rl.RayCollision = rl.get_ray_collision_box(ray, box)
@@ -183,18 +237,14 @@ class Scene:
                     cube.position.y + round(col.normal.y) * cube.size,
                     cube.position.z + round(col.normal.z) * cube.size,
                 )
-                return rl.RayCollision(
-                    True,
-                    col.distance,
-                    model_position,
-                    col.normal
-                )
-        return rl.RayCollision(
-            False,
-            0,
-            rl.Vector3(),
-            rl.Vector3(),
-        )
+                if col.distance < collision.distance:
+                    collision=rl.RayCollision(
+                        True,
+                        col.distance,
+                        model_position,
+                        col.normal
+                    )
+        return collision
 
     def zoom(self, wheel):
         if wheel != 0:
@@ -218,78 +268,160 @@ class Scene:
             self.camera.target = rl.vector3_add(self.camera.target, move)
 
     def render(self):
+        draw_ground_plane()
         for cube in self.cubes:
-            cube.draw()
-        rl.draw_plane(rl.Vector3(0,-0.5,0),rl.Vector2(20,20),rl.RAYWHITE)
+            cube.draw_body()
+            cube.draw_frame(rl.GRAY)
 
-    def render_depth_map(self,shadow_map: rl.RenderTexture,depth_shader: rl.Shader) -> rl.RenderTexture:
+    def render_alpha(self, alpha=0.5):
+        # draw_ground_plane()
+        for cube in self.cubes:
+            r,g,b,a = (255,255,255,255)
+            try:
+                r,g,b,a = (cube.color.r, cube.color.g, cube.color.b,cube.color.a)
+            except Exception as ee:
+                try:
+                    r,g,b,a = cube.color
+                except Exception as ee:
+                    pass
+            cl = rl.Color(r, g, b, int(a*alpha))
+            cube.draw_body(cl)
+
+    def render_depth_map(self, shadow_map: rl.RenderTexture, depth_shader: rl.Shader) -> rl.RenderTexture:
         # 1) DEPTH PASS (render from light view into shadow map)
         print("# 1) DEPTH PASS (render from light view into shadow map)", flush=True)
         rl.begin_texture_mode(shadow_map)
         rl.clear_background(rl.WHITE)
-        rl.begin_mode_3d(self.camera)  # <- render from the light's POV
-        rl.begin_shader_mode(depth_shader)
+        rl.begin_mode_3d(self.light)  # <- render from the light's POV
+        #rl.begin_shader_mode(depth_shader)
 
+        draw_ground_plane(rl.WHITE)
         for cube in self.cubes:
-            rl.draw_cube(cube.position, cube.size, cube.size, cube.size, rl.WHITE)
-        rl.draw_plane(rl.Vector3(0,-0.5,0),rl.Vector2(20,20),rl.WHITE)
+            cube.draw_body()
+        draw_grid(rl.Vector3(0, -0.45, 0), rl.Vector3(0, 1, 0), rl.Vector2(100, 100), rl.Vector2(100, 100),
+                  rl.Color(127, 127, 127, 255))
+        rl.draw_line_3d(self.light.position, self.light.target, rl.RED)
 
-        rl.end_shader_mode()
+        #rl.end_shader_mode()
         rl.end_mode_3d()
         rl.end_texture_mode()
         return shadow_map
 
+    def render_shadow_map(self, shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir,loc_shadow_map):
+        aperture_size = self.light.fovy/2
+        # 2) MAIN PASS (render scene with shadows)
+        print("# 2) MAIN PASS (render scene with shadows)", flush=True)
+        rl.begin_drawing()
+        rl.clear_background(rl.RAYWHITE)
+        rl.begin_mode_3d(self.camera)
+        rl.begin_shader_mode(shadow_shader)
 
-# Projection * View matrix for light
-def get_light_matrix(cam):
-    mat_proj = rl.matrix_perspective(cam.fovy, 1.0, 1.0, 50.0)
-    mat_view = rl.matrix_look_at(cam.position, cam.target, cam.up)
-    return rl.matrix_multiply(mat_view, mat_proj)
+        # Build light projection * view matrix
+        print("# Build light projection * view matrix", flush=True)
+        # Build orthographic matrix:
+        light_projection = rl.matrix_ortho(-aperture_size, aperture_size, -aperture_size, aperture_size, 1, 100)
+        # light_projection = rl.matrix_ortho(-30.0, 30.0, -30.0, 30.0, 1, 50.0)
+        light_view = rl.matrix_look_at(self.light.position, self.light.target, self.light.up)
+        light_matrix = rl.matrix_multiply(light_view, light_projection)
+        # light_matrix = rl.matrix_multiply(light_projection, light_view)
+
+        # Upload uniforms
+        print("# Upload uniforms", flush=True)
+        rl.set_shader_value_matrix(shadow_shader, loc_light_viewproj, light_matrix)
+
+        # Normalized light direction
+        print("# Normalized light direction", flush=True)
+        ld = [
+            self.light.target.x - self.light.position.x,  # 0 - 6 = -6
+            self.light.target.y - self.light.position.y,  # 0 - 6 = -6
+            self.light.target.z - self.light.position.z  # 0 - 6 = -6
+        ]
+        length = math.sqrt(sum(c * c for c in ld))
+        light_dir = rl.Vector3(ld[0] / length, ld[1] / length, ld[2] / length)
+        rl.set_shader_value(shadow_shader, loc_light_dir, light_dir, rl.SHADER_UNIFORM_VEC3)
+
+        # Shadow map sampler
+        print("# Shadow map sampler", flush=True)
+        rl.set_shader_value_texture(shadow_shader, loc_shadow_map, shadow_map.texture)
+
+        # Draw scene cubes with shadows
+        print("# Draw scene cubes with shadows", flush=True)
+
+        draw_ground_plane()
+        for cube in self.cubes:
+            # Force immediate drawing - disable batching
+            rl.rl_draw_render_batch_active()  # Force current batch to render
+            cube.draw_body()
+            cube.draw_frame(rl.GRAY)
+
+        rl.end_shader_mode()
+        rl.draw_line_3d(self.light.position, self.light.target, rl.RED)
+        self.render_alpha(0.3)
+        rl.end_mode_3d()
+
+    def append_cube(self, v:rl.Vector3):
+        for cube in self.cubes:
+            if rl.vector3_distance_sqr(cube.position,v) < 0.25:
+                return
+        self.cubes.append(Cube(v, rl.BLUE))
+
+    def remove_cube(self, v:rl.Vector3):
+        new_cubes: list[Cube]=[]
+        for cube in self.cubes:
+            if rl.vector3_distance_sqr(cube.position,v) < 0.25:
+                continue
+            new_cubes.append(cube)
+        self.cubes=new_cubes
+
 
 def main():
+    rl.gui_set_style(0, 16, 24)
     cube_size = 1.0
     cubes: list[Cube] = []
-    print("# Camera spherical coords",flush=True)
+    print("# Camera spherical coords", flush=True)
     yaw = 45.0  # left/right rotation
     pitch = 30.0  # up/down rotation
     radius = 10.0
 
-    print("# Enable window resizing before opening window",flush=True)
+    print("# Enable window resizing before opening window", flush=True)
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_RESIZABLE)
-    rl.init_window(800, 600, "Minecraft-like Block Placement")
+    rl.init_window(1200, 1024, "Minecraft-like Block Placement")
     rl.set_target_fps(60)
     font = rl.load_font("font/JetBrainsMono-2.304/fonts/ttf/JetBrainsMono-Medium.ttf")
     rl.gui_set_font(font)
 
     # Shadow render target
-    print("# Shadow render target",flush=True)
+    print("# Shadow render target", flush=True)
     shadow_size = 1024
     shadow_map = rl.load_render_texture(shadow_size, shadow_size)
 
     # Shaders
-    print("# Shaders",flush=True)
+    print("# Shaders", flush=True)
     depth_shader = rl.load_shader("shaders/depth.vs", "shaders/depth.fs")
     shadow_shader = rl.load_shader("shaders/shadow.vs", "shaders/shadow.fs")
 
     # Get shader locations
-    print("# Get shader locations",flush=True)
+    print("# Get shader locations", flush=True)
     loc_light_viewproj = rl.get_shader_location(shadow_shader, "lightViewProj")
     loc_light_dir = rl.get_shader_location(shadow_shader, "lightDir")
     loc_shadow_map = rl.get_shader_location(shadow_shader, "shadowMap")
 
     scene = Scene()
-    scene.cubes.append(Cube(rl.Vector3(0, 0, 0), rl.WHITE))
-    scene.cubes.append(Cube(rl.Vector3(1, 0, 0), rl.RED))
-    scene.cubes.append(Cube(rl.Vector3(0, 1, 0), rl.GREEN))
-    scene.cubes.append(Cube(rl.Vector3(0, 0, 1), rl.BLUE))
-    scene.cubes.append(Cube(rl.Vector3(-1, 0, 0), rl.RED))
-    scene.cubes.append(Cube(rl.Vector3(0, -1, 0), rl.GREEN))
-    scene.cubes.append(Cube(rl.Vector3(0, 0, -1), rl.BLUE))
+    scene.cubes.append(Cube(rl.Vector3(0, 0, 0), rl.Color(rl.WHITE[0], rl.WHITE[1], rl.WHITE[2], rl.WHITE[3])))
+    scene.cubes.append(Cube(rl.Vector3(1, 0, 0), rl.Color(rl.RED[0], rl.RED[1], rl.RED[2], rl.RED[3])))
+    scene.cubes.append(Cube(rl.Vector3(0, 1, 0), rl.Color(rl.GREEN[0], rl.GREEN[1], rl.GREEN[2], rl.GREEN[3])))
+    scene.cubes.append(Cube(rl.Vector3(0, 0, 1), rl.Color(rl.BLUE[0], rl.BLUE[1], rl.BLUE[2], rl.BLUE[3])))
+    scene.cubes.append(Cube(rl.Vector3(-1, 0, 0), rl.Color(rl.RED[0], rl.RED[1], rl.RED[2], rl.RED[3])))
+    scene.cubes.append(Cube(rl.Vector3(0, -1, 0), rl.Color(rl.GREEN[0], rl.GREEN[1], rl.GREEN[2], rl.GREEN[3])))
+    scene.cubes.append(Cube(rl.Vector3(0, 0, -1), rl.Color(rl.BLUE[0], rl.BLUE[1], rl.BLUE[2], rl.BLUE[3])))
 
     last_mouse = rl.get_mouse_position()
     last_wheel = rl.get_mouse_wheel_move()
     km_flags = KMFlags()
-    first_time=True
+    first_time = True
+    lsz = 30.0
+    lsz_result = 0.01
+    lsz_ptr = rl.ffi.new("float *", 30.0)
 
     while not rl.window_should_close():
         # Camera control
@@ -311,7 +443,7 @@ def main():
         if km_flags.flags() == 0xC00:
             scene.pan(last_mouse, mouse)
 
-        scene.is_dirty = (rl.vector2_distance(last_mouse,mouse)>1) or (abs(wheel-last_wheel)>0.1)
+        scene.is_dirty = (rl.vector2_distance(last_mouse, mouse) > 1) or (abs(wheel - last_wheel) > 0.1)
 
         last_mouse = mouse
         last_wheel = wheel
@@ -342,22 +474,39 @@ def main():
                 model_collision = rl.RayCollision(False, 0, rl.Vector3(), rl.Vector3())
 
         # Block placement
-        if km_flags.flags() == 0x100 and model_collision.hit:
+        if (km_flags.flags() & 0x100)>0 and model_collision.hit:
             p = model_collision.point
             x, y, z = snap_to_grid_3d(p.x, p.y, p.z, cube_size)
-            scene.cubes.append(Cube(rl.Vector3(x, y, z), rl.BLUE))
+            if km_flags.flags() == 0x100:
+                scene.append_cube(rl.Vector3(x, y, z))
+            elif km_flags.flags() == 0x2100:
+                scene.remove_cube(rl.Vector3(x, y, z))
+            scene.is_dirty = True
 
         # Render
         rl.begin_drawing()
-        RENDER="SHADOWMAP" # BASIC,SHADOWMAP
+        RENDER = "SHADOWMAP"  # BASIC,SHADOWMAP
         if (scene.is_dirty or first_time) and RENDER == "BASIC":
-            print("# Render BASIC",flush=True)
+            print("# Render BASIC", flush=True)
             rl.clear_background(rl.RAYWHITE)
             rl.begin_mode_3d(scene.camera)
-            rl.draw_grid(20, 1.0)
 
             scene.render()
+            rl.end_mode_3d()
+            scene.is_dirty = False
+        elif (scene.is_dirty or first_time) and RENDER == "SHADOWMAP":
+            print("# Render SHADOWMAP", flush=True)
+            shadow_map = scene.render_depth_map(shadow_map, depth_shader)
+            scene.render_shadow_map(shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir, loc_shadow_map)
+            rl.draw_texture_ex(shadow_map.texture, rl.Vector2(10, 10), 0, .5, rl.Color(225,225,225,127))
 
+        if scene.is_dirty:
+
+
+            rl.begin_mode_3d(scene.camera)
+
+            draw_grid(rl.Vector3(0, -0.5, 0), rl.Vector3(0, 1, 0), rl.Vector2(100, 100), rl.Vector2(100, 100),
+                      rl.Color(127, 127, 127, 255))
             if model_collision.hit:
                 n = model_collision.normal
                 p = model_collision.point
@@ -365,56 +514,28 @@ def main():
                 i_color = rl.RED if n.x == 1 else rl.GREEN if n.y == 1 else rl.BLUE if n.z == 1 else rl.MAGENTA
                 rl.draw_line_3d(p, i_end, i_color)
             rl.end_mode_3d()
-            scene.is_dirty = False
-        elif (scene.is_dirty or first_time) and RENDER == "SHADOWMAP":
-            print("# Render SHADOWMAP",flush=True)
-            shadow_map=scene.render_depth_map(shadow_map,depth_shader)
 
-            # 2) MAIN PASS (render scene with shadows)
-            print("# 2) MAIN PASS (render scene with shadows)",flush=True)
-            rl.begin_drawing()
-            rl.clear_background(rl.RAYWHITE)
-            rl.begin_mode_3d(scene.camera)
-            rl.begin_shader_mode(shadow_shader)
+            rl.draw_text_ex(font, f"dirty:{scene.is_dirty}, cubes: {len(scene.cubes)}",
+                            rl.Vector2(10, 600), 20, 1,
+                            rl.DARKGRAY)
+            rl.draw_text_ex(font, km_flags.status(), rl.Vector2(10, 580), 20, 1, rl.DARKGRAY)
 
-            # Build light projection * view matrix
-            print("# Build light projection * view matrix",flush=True)
-            mat_proj = rl.matrix_perspective(scene.light.fovy, 1.0, 1.0, 50.0)
-            mat_view = rl.matrix_look_at(scene.light.position, scene.light.target, scene.light.up)
-            light_matrix = rl.matrix_multiply(mat_proj, mat_view)
+            # In your drawing loop, after rl.begin_drawing():
+            rl.gui_panel(rl.Rectangle(600, 20, 300, 80), "Light size")
 
-            # Upload uniforms
-            print("# Upload uniforms",flush=True)
-            rl.set_shader_value_matrix(shadow_shader, loc_light_viewproj, light_matrix)
-
-            # Normalized light direction
-            print("# Normalized light direction",flush=True)
-            ld = [
-                scene.light.target.x - scene.light.position.x,  # 0 - 6 = -6
-                scene.light.target.y - scene.light.position.y,  # 0 - 6 = -6
-                scene.light.target.z - scene.light.position.z  # 0 - 6 = -6
-            ]
-            length = math.sqrt(sum(c * c for c in ld))
-            light_dir = rl.Vector3(ld[0] / length, ld[1] / length, ld[2] / length)
-            rl.set_shader_value(shadow_shader, loc_light_dir, light_dir, rl.SHADER_UNIFORM_VEC3)
-
-            # Shadow map sampler
-            print("# Shadow map sampler",flush=True)
-            rl.set_shader_value_texture(shadow_shader, loc_shadow_map, shadow_map.texture)
-
-            # Draw scene cubes with shadows
-            print("# Draw scene cubes with shadows",flush=True)
-            for cube in scene.cubes:
-                rl.draw_cube(cube.position, cube.size, cube.size, cube.size, cube.color)
-            rl.draw_plane(rl.Vector3(0,-0.5,0),rl.Vector2(20,20),rl.RAYWHITE)
-
-            rl.end_shader_mode()
-            rl.end_mode_3d()
-            scene.is_dirty = False
-
-        rl.draw_text_ex(font, f"dirty:{scene.is_dirty}", rl.Vector2(10, 10), 20, 1,
-                        rl.DARKGRAY)
-        rl.draw_text_ex(font, km_flags.status(), rl.Vector2(10, 580), 20, 1, rl.DARKGRAY)
+            # Slider
+            rl.gui_slider(
+                rl.Rectangle(620, 50, 220, 20),  # x, y, width, height
+                "0",  # left label
+                f"100",  # right label
+                lsz_ptr,  # current value
+                15.0,  # min
+                100.0  # max
+            )
+            if abs(lsz_ptr[0] - lsz) > 0.1:
+                lsz = lsz_ptr[0]
+                scene.is_dirty = True
+        scene.is_dirty = False
         rl.end_drawing()
         first_time = False
 

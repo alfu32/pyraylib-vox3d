@@ -18,4 +18,5 @@ void main() {
 
     gl_Position = mvp * vec4(vertexPosition, 1.0);
     fragPosLightSpace = lightViewProj * worldPos;
+
 }

@@ -2,8 +2,9 @@
 
 in vec3 vertexPosition;
 
-uniform mat4 mvp;
+// Raylib automatically provides these:
+uniform mat4 mvpMatrix;  // or try "matrixMVP"
 
 void main() {
-    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    gl_Position = mvpMatrix * vec4(vertexPosition, 1.0);
 }

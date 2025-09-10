@@ -1,8 +1,5 @@
 #version 330
-
 out vec4 fragColor;
-
 void main() {
-    float depth = gl_FragCoord.z;
-    fragColor = vec4(vec3(depth), 1.0);
+    fragColor = vec4(vec3(gl_FragCoord.z), 1.0);
 }

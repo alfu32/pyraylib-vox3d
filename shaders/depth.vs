@@ -1,6 +1,7 @@
 #version 330
 
 in vec3 vertexPosition;
+
 uniform mat4 mvp;
 
 void main() {

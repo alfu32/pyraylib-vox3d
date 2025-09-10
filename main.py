@@ -250,9 +250,14 @@ def main():
 
     # Get shader locations
     loc_light_viewproj = rl.get_shader_location(shadow_shader, "lightViewProj")
+    loc_light_dir = rl.get_shader_location(shadow_shader, "lightDir")
     loc_shadow_map = rl.get_shader_location(shadow_shader, "shadowMap")
 
     scene = Scene()
+    scene.cubes.append(Cube(rl.Vector3(0, 0, 0), rl.WHITE))
+    scene.cubes.append(Cube(rl.Vector3(1, 0, 0), rl.RED))
+    scene.cubes.append(Cube(rl.Vector3(0, 1, 0), rl.GREEN))
+    scene.cubes.append(Cube(rl.Vector3(0, 0, 1), rl.BLUE))
 
     last_mouse = rl.get_mouse_position()
     km_flags = KMFlags()
@@ -310,61 +315,70 @@ def main():
             scene.cubes.append(Cube(rl.Vector3(x, y, z), rl.BLUE))
 
         # Render
-        # --- Pass 1: depth from light ---
-        rl.begin_texture_mode(shadow_map)
-        rl.clear_background(rl.WHITE)
-        rl.begin_mode_3d(scene.light)
-        rl.begin_shader_mode(depth_shader)
+        RENDER="SHADOWMAP" # BASIC,SHADOWMAP
+        if RENDER == "BASIC":
+            rl.begin_drawing()
+            rl.clear_background(rl.RAYWHITE)
+            rl.begin_mode_3d(scene.camera)
+            rl.draw_grid(20, 1.0)
 
-        for cube in scene.cubes:
-            rl.draw_cube(cube.pos, cube_size, cube_size, cube_size, rl.WHITE)
+            scene.render()
 
-        rl.end_shader_mode()
-        rl.end_mode_3d()
-        rl.end_texture_mode()
+            if model_collision.hit:
+                n = model_collision.normal
+                p = model_collision.point
+                i_end = rl.vector3_add(p, n)
+                i_color = rl.RED if n.x == 1 else rl.GREEN if n.y == 1 else rl.BLUE if n.z == 1 else rl.MAGENTA
+                rl.draw_line_3d(p, i_end, i_color)
+            rl.end_mode_3d()
+            rl.draw_text_ex(font, "Drag left mouse to rotate camera, right-click to place cubes", rl.Vector2(10, 10), 20, 1,
+                            rl.DARKGRAY)
+            rl.draw_text_ex(font, km_flags.status(), rl.Vector2(10, 580), 20, 1, rl.DARKGRAY)
+            rl.end_drawing()
+        elif RENDER == "SHADOWMAP":
+            # 1) DEPTH PASS (render from light view into shadow map)
+            rl.begin_texture_mode(shadow_map)
+            rl.clear_background(rl.WHITE)
+            rl.begin_mode_3d(scene.camera)
+            rl.begin_shader_mode(depth_shader)
 
-        # rl.begin_drawing()
-        # rl.clear_background(rl.RAYWHITE)
-        # rl.begin_mode_3d(scene.camera)
-        #
-        # rl.draw_grid(20, 1.0)
-        # scene.render()
-        # if model_collision.hit:
-        #     n = model_collision.normal
-        #     p = model_collision.point
-        #     i_end = rl.vector3_add(p, n)
-        #     i_color = rl.RED if n.x == 1 else rl.GREEN if n.y == 1 else rl.BLUE if z == 1 else rl.MAGENTA
-        #     rl.draw_line_3d(p, i_end, i_color)
-        #
-        # rl.end_mode_3d()
+            for cube in cubes:
+                rl.draw_cube(cube.pos, cube_size, cube_size, cube_size, rl.WHITE)
 
-        # --- Pass 1: depth from light ---
-        rl.begin_texture_mode(shadow_map)
-        rl.clear_background(rl.WHITE)
-        rl.begin_mode_3d(scene.light)
-        rl.begin_shader_mode(depth_shader)
-        # --- Pass 2: scene with shadows ---
-        rl.begin_drawing()
-        rl.clear_background(rl.RAYWHITE)
-        rl.begin_mode_3d(scene.camera)
-        rl.begin_shader_mode(shadow_shader)
+            rl.end_shader_mode()
+            rl.end_mode_3d()
+            rl.end_texture_mode()
 
-        # Send uniforms
-        light_matrix = get_light_matrix(scene.light)
-        rl.set_shader_value_matrix(shadow_shader, loc_light_viewproj, light_matrix)
-        rl.set_shader_value_texture(shadow_shader, loc_shadow_map, shadow_map.texture)
+            # 2) MAIN PASS (render scene with shadows)
+            rl.begin_drawing()
+            rl.clear_background(rl.RAYWHITE)
+            rl.begin_mode_3d(scene.camera)
+            rl.begin_shader_mode(shadow_shader)
 
-        for cube in cubes:
-            rl.draw_cube(cube.pos, cube_size, cube_size, cube_size, cube.color)
+            # Build light projection * view matrix
+            mat_proj = rl.matrix_perspective(scene.light.fovy, 1.0, 1.0, 50.0)
+            mat_view = rl.matrix_look_at(scene.light.position, scene.light.target, scene.light.up)
+            light_matrix = rl.matrix_multiply(mat_proj, mat_view)
 
-        rl.end_shader_mode()
-        rl.end_mode_3d()
-        rl.draw_text("Shadow mapping demo", 10, 10, 20, rl.DARKGRAY)
-        rl.end_drawing()
-        rl.draw_text_ex(font, "Drag left mouse to rotate camera, right-click to place cubes", rl.Vector2(10, 10), 20, 1,
-                        rl.DARKGRAY)
-        rl.draw_text_ex(font, km_flags.status(), rl.Vector2(10, 580), 20, 1, rl.DARKGRAY)
-        rl.end_drawing()
+            # Upload uniforms
+            rl.set_shader_value_matrix(shadow_shader, loc_light_viewproj, light_matrix)
+
+            ld = [0.5, 1.0, 0.3]
+            length = math.sqrt(sum(c * c for c in ld))
+            light_dir = rl.ffi.new("float[3]", [c / length for c in ld])
+            rl.set_shader_value(shadow_shader, loc_light_dir, light_dir, rl.SHADER_UNIFORM_VEC3)
+
+            rl.set_shader_value_texture(shadow_shader, loc_shadow_map, shadow_map.texture)
+
+            # Draw scene cubes
+            for cube in cubes:
+                rl.draw_cube(cube.pos, cube_size, cube_size, cube_size, cube.color)
+
+            rl.end_shader_mode()
+            rl.end_mode_3d()
+
+            rl.draw_text("Shadow mapping demo", 10, 10, 20, rl.DARKGRAY)
+            rl.end_drawing()
 
     rl.close_window()
 

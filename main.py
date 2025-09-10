@@ -198,25 +198,32 @@ def draw_ground_plane(color=rl.RAYWHITE):
 
 
 class Sphere:
-    center: rl.Vector3
-    radius: float
-    def __init__(self):
-        self.center=rl.Vector3()
-        self.radius=0.0
+    def __init__(self, center: rl.Vector3 = None, radius: float = 0.0):
+        self.center = center or rl.Vector3(0, 0, 0)
+        self.radius = radius
 
-    def add_cube(self, cube: Cube):
-        old_radius = self.radius
-        new_radius = rl.vector3_distance(self.center, cube.position) + cube.size * 0.866
-        if new_radius > old_radius:
+    def add_cube(self, cube: 'Cube'):
+        # Distance from current center to cube center
+        dist_to_cube = rl.vector3_distance(self.center, cube.position)
+        # Distance from current center to furthest corner of cube
+        cube_radius = cube.size * 0.866  # sqrt(3)/2 for cube diagonal
+        new_radius = dist_to_cube + cube_radius
+
+        if new_radius > self.radius:
+            # Need to expand sphere
+            old_radius = self.radius
+
+            # Calculate new radius (average of old and new)
             new_diameter = new_radius + old_radius
             self.radius = new_diameter / 2
 
             # Calculate how much to slide the center
             direction = rl.vector3_normalize(rl.vector3_subtract(cube.position, self.center))
+            direction2 = rl.vector3_normalize(rl.vector3_subtract(rl.Vector3(cube.position.x,0.0,cube.position.z), rl.Vector3(self.center.x,0.0,self.center.z)))
             slide_distance = (new_radius - old_radius) / 2
 
             # Move center toward the cube
-            self.center = rl.vector3_add(self.center, rl.vector3_scale(direction, slide_distance))
+            self.center = rl.vector3_add(self.center, rl.vector3_scale(direction2, slide_distance))
 
     def contains_cube(self, cube: 'Cube') -> bool:
         """Check if cube is completely inside the sphere"""
@@ -224,38 +231,32 @@ class Sphere:
         cube_radius = cube.size * 0.866
         return dist_to_cube + cube_radius <= self.radius
 
+    def draw(self, color: rl.Color = rl.Color(255, 0, 0, 50)):
+        """Draw the sphere wireframe"""
+        if self.radius > 0:
+            rl.draw_sphere_wires(self.center, self.radius, 32, 32, color)
+
     def get_orthogonal_camera(self, old_camera: rl.Camera3D) -> rl.Camera3D:
         """Create an orthogonal camera that encompasses the entire sphere"""
         if self.radius <= 0:
             return old_camera  # Return original if no sphere
 
-        # Get the direction vector from old camera
-        old_direction = rl.vector3_normalize(rl.vector3_subtract(old_camera.target, old_camera.position))
+        # Get camera direction (from position to target)
+        direction = rl.vector3_normalize(rl.vector3_subtract(old_camera.target, old_camera.position))
 
-        # Calculate distance needed to fit sphere in view
-        # For orthographic projection, we need enough distance to avoid clipping
-        # Add some margin (2x radius) to ensure the sphere fits comfortably
-        camera_distance = self.radius * 3.0
+        # Flip direction so light points downward (from top to bottom)
+        direction = rl.vector3_scale(direction, -1.0)
 
-        # Position camera along the direction, but at calculated distance from sphere center
-        new_position = rl.vector3_subtract(self.center, rl.vector3_scale(old_direction, camera_distance))
+        # Position camera and target around the sphere center
+        new_pos = rl.vector3_add(self.center, rl.vector3_scale(direction, self.radius))
+        new_target = rl.vector3_subtract(self.center, rl.vector3_scale(direction, self.radius))
 
-        # Target is the sphere center
-        new_target = self.center
-
-        # Calculate fovy to encompass the sphere
-        # For orthographic camera, fovy determines the view size
-        # We want the sphere diameter to fit in the view with some margin
-        sphere_diameter = self.radius * 2.0
-        margin_factor = 1.5  # 50% margin
-        required_view_size = sphere_diameter * margin_factor
-
-        # For orthographic projection, fovy represents the view height
-        new_fovy = required_view_size
+        # Fovy to encompass sphere with margin
+        new_fovy = self.radius * 3.0  # 50% margin on each side
 
         # Create new camera
         new_camera = rl.Camera3D(
-            new_position,  # position
+            new_pos,  # position
             new_target,  # target
             old_camera.up,  # keep same up vector
             new_fovy,  # calculated fovy
@@ -263,11 +264,6 @@ class Sphere:
         )
 
         return new_camera
-
-    def draw(self, color: rl.Color = rl.Color(255, 0, 0, 50)):
-        """Draw the sphere wireframe"""
-        if self.radius > 0:
-            rl.draw_sphere_wires(self.center, self.radius, 32, 32, color)
 
 
 class Scene:
@@ -287,8 +283,8 @@ class Scene:
             rl.CAMERA_PERSPECTIVE
         )
         self.light = rl.Camera3D(
-            rl.Vector3(15.0, 15.0, 15.0),
-            rl.Vector3(-20.0, -20.0, -20.0),
+            rl.Vector3(15.0, 15.0, 7.0),
+            rl.Vector3(-15.0, -15.0, -7.0),
             rl.Vector3(0.0, 1.0, 0.0),
             60.0,
             rl.CAMERA_ORTHOGRAPHIC
@@ -442,6 +438,7 @@ class Scene:
         new_cube=Cube(v, color)
         self.cubes.append(new_cube)
         self.bounding_sphere.add_cube(new_cube)
+        self.light = self.bounding_sphere.get_orthogonal_camera(self.light)
 
     def remove_cube(self, v: rl.Vector3):
         new_cubes: list[Cube] = []
@@ -455,7 +452,6 @@ class Scene:
 def main():
     rl.gui_set_style(0, 16, 24)
     cube_size = 1.0
-    cubes: list[Cube] = []
     print("# Camera spherical coords", flush=True)
     yaw = 45.0  # left/right rotation
     pitch = 30.0  # up/down rotation

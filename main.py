@@ -266,12 +266,32 @@ class Sphere:
         return new_camera
 
 
+
+
+# Apply blur to shadow map
+def apply_blur_to_shadow_map_single(shadow_map, blur_amount=1.0):
+    # Load blur shader
+    blur_shader = rl.load_shader("shaders/blur.vs", "shaders/blur.fs")
+    blur_size_loc = rl.get_shader_location(blur_shader, "blurSize")
+    # Create temporary render texture
+    temp_texture = rl.load_render_texture(shadow_map.texture.width, shadow_map.texture.height)
+
+    rl.begin_texture_mode(temp_texture)
+    rl.begin_shader_mode(blur_shader)
+    rl.set_shader_value(blur_shader, blur_size_loc, rl.ffi.new('float *', blur_amount), rl.SHADER_UNIFORM_FLOAT)
+    rl.draw_texture(shadow_map.texture, 0, 0, rl.WHITE)
+    rl.end_shader_mode()
+    rl.end_texture_mode()
+
+    return temp_texture
+
 class Scene:
     camera: rl.Camera3D
     light: rl.Camera3D
     cubes: list[Cube] = []
     is_dirty = True
     bounding_sphere: Sphere
+    blur_shadow_maps:bool=True
 
     def __init__(self):
         target = rl.Vector3(0, 0, 0)
@@ -376,6 +396,21 @@ class Scene:
         # rl.end_shader_mode()
         rl.end_mode_3d()
         rl.end_texture_mode()
+
+        # After rendering depth map, blur it
+        if self.blur_shadow_maps:
+            return apply_blur_to_shadow_map_single(shadow_map,0.5)
+        return shadow_map
+
+    def blur_shadow_map(self, shadow_map: rl.RenderTexture) -> rl.RenderTexture:
+        # Get image and apply Gaussian blur
+        image = rl.load_image_from_texture(shadow_map.texture)
+        rl.image_blur_gaussian(image, 1)  # 3-pixel blur radius
+
+        # Update the shadow map texture
+        rl.update_texture(shadow_map.texture, rl.load_image_colors(image))
+        rl.unload_image(image)
+
         return shadow_map
 
     def render_shadow_map(self, shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir, loc_shadow_map):
@@ -572,7 +607,8 @@ def main():
             print("# Render SHADOWMAP", flush=True)
             shadow_map = scene.render_depth_map(shadow_map, depth_shader)
             scene.render_shadow_map(shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir, loc_shadow_map)
-            rl.draw_texture_ex(shadow_map.texture, rl.Vector2(10, 10), 0, .5, rl.Color(225, 225, 225, 127))
+            if True:
+                rl.draw_texture_ex(shadow_map.texture, rl.Vector2(10, 10), 0, .5, rl.Color(225, 225, 225, 160))
 
         if scene.is_dirty:
 
@@ -596,18 +632,18 @@ def main():
             # In your drawing loop, after rl.begin_drawing():
             rl.gui_panel(rl.Rectangle(600, 20, 300, 80), "Light size")
 
-            # Slider
-            rl.gui_slider(
-                rl.Rectangle(620, 50, 220, 20),  # x, y, width, height
-                "0",  # left label
-                f"100",  # right label
-                lsz_ptr,  # current value
-                15.0,  # min
-                100.0  # max
-            )
-            if abs(lsz_ptr[0] - lsz) > 0.1:
-                lsz = lsz_ptr[0]
-                scene.is_dirty = True
+            # # Slider
+            # rl.gui_slider(
+            #     rl.Rectangle(620, 50, 220, 20),  # x, y, width, height
+            #     "0",  # left label
+            #     f"100",  # right label
+            #     lsz_ptr,  # current value
+            #     15.0,  # min
+            #     100.0  # max
+            # )
+            # if abs(lsz_ptr[0] - lsz) > 0.1:
+            #     lsz = lsz_ptr[0]
+            #     scene.is_dirty = True
         scene.is_dirty = False
         rl.end_drawing()
         first_time = False

@@ -197,11 +197,85 @@ def draw_ground_plane(color=rl.RAYWHITE):
     rl.draw_plane(rl.Vector3(0, -0.5, 0), rl.Vector2(50, 50), color)
 
 
+class Sphere:
+    center: rl.Vector3
+    radius: float
+    def __init__(self):
+        self.center=rl.Vector3()
+        self.radius=0.0
+
+    def add_cube(self, cube: Cube):
+        old_radius = self.radius
+        new_radius = rl.vector3_distance(self.center, cube.position) + cube.size * 0.866
+        if new_radius > old_radius:
+            new_diameter = new_radius + old_radius
+            self.radius = new_diameter / 2
+
+            # Calculate how much to slide the center
+            direction = rl.vector3_normalize(rl.vector3_subtract(cube.position, self.center))
+            slide_distance = (new_radius - old_radius) / 2
+
+            # Move center toward the cube
+            self.center = rl.vector3_add(self.center, rl.vector3_scale(direction, slide_distance))
+
+    def contains_cube(self, cube: 'Cube') -> bool:
+        """Check if cube is completely inside the sphere"""
+        dist_to_cube = rl.vector3_distance(self.center, cube.position)
+        cube_radius = cube.size * 0.866
+        return dist_to_cube + cube_radius <= self.radius
+
+    def get_orthogonal_camera(self, old_camera: rl.Camera3D) -> rl.Camera3D:
+        """Create an orthogonal camera that encompasses the entire sphere"""
+        if self.radius <= 0:
+            return old_camera  # Return original if no sphere
+
+        # Get the direction vector from old camera
+        old_direction = rl.vector3_normalize(rl.vector3_subtract(old_camera.target, old_camera.position))
+
+        # Calculate distance needed to fit sphere in view
+        # For orthographic projection, we need enough distance to avoid clipping
+        # Add some margin (2x radius) to ensure the sphere fits comfortably
+        camera_distance = self.radius * 3.0
+
+        # Position camera along the direction, but at calculated distance from sphere center
+        new_position = rl.vector3_subtract(self.center, rl.vector3_scale(old_direction, camera_distance))
+
+        # Target is the sphere center
+        new_target = self.center
+
+        # Calculate fovy to encompass the sphere
+        # For orthographic camera, fovy determines the view size
+        # We want the sphere diameter to fit in the view with some margin
+        sphere_diameter = self.radius * 2.0
+        margin_factor = 1.5  # 50% margin
+        required_view_size = sphere_diameter * margin_factor
+
+        # For orthographic projection, fovy represents the view height
+        new_fovy = required_view_size
+
+        # Create new camera
+        new_camera = rl.Camera3D(
+            new_position,  # position
+            new_target,  # target
+            old_camera.up,  # keep same up vector
+            new_fovy,  # calculated fovy
+            rl.CAMERA_ORTHOGRAPHIC  # orthographic projection
+        )
+
+        return new_camera
+
+    def draw(self, color: rl.Color = rl.Color(255, 0, 0, 50)):
+        """Draw the sphere wireframe"""
+        if self.radius > 0:
+            rl.draw_sphere_wires(self.center, self.radius, 32, 32, color)
+
+
 class Scene:
     camera: rl.Camera3D
     light: rl.Camera3D
     cubes: list[Cube] = []
     is_dirty = True
+    bounding_sphere: Sphere
 
     def __init__(self):
         target = rl.Vector3(0, 0, 0)
@@ -220,9 +294,10 @@ class Scene:
             rl.CAMERA_ORTHOGRAPHIC
         )
         self.is_dirty = False
+        self.bounding_sphere=Sphere()
 
     def get_collision(self, ray: rl.Ray) -> rl.RayCollision:
-        collision=rl.RayCollision(
+        collision = rl.RayCollision(
             False,
             sys.float_info.max,
             rl.Vector3(),
@@ -238,7 +313,7 @@ class Scene:
                     cube.position.z + round(col.normal.z) * cube.size,
                 )
                 if col.distance < collision.distance:
-                    collision=rl.RayCollision(
+                    collision = rl.RayCollision(
                         True,
                         col.distance,
                         model_position,
@@ -276,15 +351,15 @@ class Scene:
     def render_alpha(self, alpha=0.5):
         # draw_ground_plane()
         for cube in self.cubes:
-            r,g,b,a = (255,255,255,255)
+            r, g, b, a = (255, 255, 255, 255)
             try:
-                r,g,b,a = (cube.color.r, cube.color.g, cube.color.b,cube.color.a)
+                r, g, b, a = (cube.color.r, cube.color.g, cube.color.b, cube.color.a)
             except Exception as ee:
                 try:
-                    r,g,b,a = cube.color
+                    r, g, b, a = cube.color
                 except Exception as ee:
                     pass
-            cl = rl.Color(r, g, b, int(a*alpha))
+            cl = rl.Color(r, g, b, int(a * alpha))
             cube.draw_body(cl)
 
     def render_depth_map(self, shadow_map: rl.RenderTexture, depth_shader: rl.Shader) -> rl.RenderTexture:
@@ -293,7 +368,7 @@ class Scene:
         rl.begin_texture_mode(shadow_map)
         rl.clear_background(rl.WHITE)
         rl.begin_mode_3d(self.light)  # <- render from the light's POV
-        #rl.begin_shader_mode(depth_shader)
+        # rl.begin_shader_mode(depth_shader)
 
         draw_ground_plane(rl.WHITE)
         for cube in self.cubes:
@@ -302,13 +377,13 @@ class Scene:
                   rl.Color(127, 127, 127, 255))
         rl.draw_line_3d(self.light.position, self.light.target, rl.RED)
 
-        #rl.end_shader_mode()
+        # rl.end_shader_mode()
         rl.end_mode_3d()
         rl.end_texture_mode()
         return shadow_map
 
-    def render_shadow_map(self, shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir,loc_shadow_map):
-        aperture_size = self.light.fovy/2
+    def render_shadow_map(self, shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir, loc_shadow_map):
+        aperture_size = self.light.fovy / 2
         # 2) MAIN PASS (render scene with shadows)
         print("# 2) MAIN PASS (render scene with shadows)", flush=True)
         rl.begin_drawing()
@@ -357,21 +432,24 @@ class Scene:
         rl.end_shader_mode()
         rl.draw_line_3d(self.light.position, self.light.target, rl.RED)
         self.render_alpha(0.3)
+        self.bounding_sphere.draw()
         rl.end_mode_3d()
 
-    def append_cube(self, v:rl.Vector3):
+    def append_cube(self, v: rl.Vector3,color=rl.BLUE):
         for cube in self.cubes:
-            if rl.vector3_distance_sqr(cube.position,v) < 0.25:
+            if rl.vector3_distance_sqr(cube.position, v) < 0.25:
                 return
-        self.cubes.append(Cube(v, rl.BLUE))
+        new_cube=Cube(v, color)
+        self.cubes.append(new_cube)
+        self.bounding_sphere.add_cube(new_cube)
 
-    def remove_cube(self, v:rl.Vector3):
-        new_cubes: list[Cube]=[]
+    def remove_cube(self, v: rl.Vector3):
+        new_cubes: list[Cube] = []
         for cube in self.cubes:
-            if rl.vector3_distance_sqr(cube.position,v) < 0.25:
+            if rl.vector3_distance_sqr(cube.position, v) < 0.25:
                 continue
             new_cubes.append(cube)
-        self.cubes=new_cubes
+        self.cubes = new_cubes
 
 
 def main():
@@ -407,13 +485,13 @@ def main():
     loc_shadow_map = rl.get_shader_location(shadow_shader, "shadowMap")
 
     scene = Scene()
-    scene.cubes.append(Cube(rl.Vector3(0, 0, 0), rl.Color(rl.WHITE[0], rl.WHITE[1], rl.WHITE[2], rl.WHITE[3])))
-    scene.cubes.append(Cube(rl.Vector3(1, 0, 0), rl.Color(rl.RED[0], rl.RED[1], rl.RED[2], rl.RED[3])))
-    scene.cubes.append(Cube(rl.Vector3(0, 1, 0), rl.Color(rl.GREEN[0], rl.GREEN[1], rl.GREEN[2], rl.GREEN[3])))
-    scene.cubes.append(Cube(rl.Vector3(0, 0, 1), rl.Color(rl.BLUE[0], rl.BLUE[1], rl.BLUE[2], rl.BLUE[3])))
-    scene.cubes.append(Cube(rl.Vector3(-1, 0, 0), rl.Color(rl.RED[0], rl.RED[1], rl.RED[2], rl.RED[3])))
-    scene.cubes.append(Cube(rl.Vector3(0, -1, 0), rl.Color(rl.GREEN[0], rl.GREEN[1], rl.GREEN[2], rl.GREEN[3])))
-    scene.cubes.append(Cube(rl.Vector3(0, 0, -1), rl.Color(rl.BLUE[0], rl.BLUE[1], rl.BLUE[2], rl.BLUE[3])))
+    scene.append_cube(rl.Vector3(0, 0, 0), rl.Color(rl.WHITE[0], rl.WHITE[1], rl.WHITE[2], rl.WHITE[3]))
+    scene.append_cube(rl.Vector3(1, 0, 0), rl.Color(rl.RED[0], rl.RED[1], rl.RED[2], rl.RED[3]))
+    scene.append_cube(rl.Vector3(0, 1, 0), rl.Color(rl.GREEN[0], rl.GREEN[1], rl.GREEN[2], rl.GREEN[3]))
+    scene.append_cube(rl.Vector3(0, 0, 1), rl.Color(rl.BLUE[0], rl.BLUE[1], rl.BLUE[2], rl.BLUE[3]))
+    scene.append_cube(rl.Vector3(-1, 0, 0), rl.Color(rl.RED[0], rl.RED[1], rl.RED[2], rl.RED[3]))
+    scene.append_cube(rl.Vector3(0, -1, 0), rl.Color(rl.GREEN[0], rl.GREEN[1], rl.GREEN[2], rl.GREEN[3]))
+    scene.append_cube(rl.Vector3(0, 0, -1), rl.Color(rl.BLUE[0], rl.BLUE[1], rl.BLUE[2], rl.BLUE[3]))
 
     last_mouse = rl.get_mouse_position()
     last_wheel = rl.get_mouse_wheel_move()
@@ -474,7 +552,7 @@ def main():
                 model_collision = rl.RayCollision(False, 0, rl.Vector3(), rl.Vector3())
 
         # Block placement
-        if (km_flags.flags() & 0x100)>0 and model_collision.hit:
+        if (km_flags.flags() & 0x100) > 0 and model_collision.hit:
             p = model_collision.point
             x, y, z = snap_to_grid_3d(p.x, p.y, p.z, cube_size)
             if km_flags.flags() == 0x100:
@@ -498,10 +576,9 @@ def main():
             print("# Render SHADOWMAP", flush=True)
             shadow_map = scene.render_depth_map(shadow_map, depth_shader)
             scene.render_shadow_map(shadow_map, shadow_shader, loc_light_viewproj, loc_light_dir, loc_shadow_map)
-            rl.draw_texture_ex(shadow_map.texture, rl.Vector2(10, 10), 0, .5, rl.Color(225,225,225,127))
+            rl.draw_texture_ex(shadow_map.texture, rl.Vector2(10, 10), 0, .5, rl.Color(225, 225, 225, 127))
 
         if scene.is_dirty:
-
 
             rl.begin_mode_3d(scene.camera)
 
